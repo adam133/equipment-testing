@@ -572,13 +572,18 @@ async def list_error_records(
                 for record in error_data:
                     # Create a unique ID for this error record
                     # Use a combination of table and make/model if available
-                    record_id = f"{table_name}_{record.get('make', 'unknown')}_{record.get('model', 'unknown')}_{hash(str(record))}"
-                    
+                    make = record.get("make", "unknown")
+                    model = record.get("model", "unknown")
+                    record_hash = hash(str(record))
+                    record_id = f"{table_name}_{make}_{model}_{record_hash}"
+
                     error_record = ErrorRecord(
                         id=record_id,
                         category=cat,
                         error_type=record.get("_error_type", "Unknown"),
-                        error_message=record.get("_validation_error", "No error message"),
+                        error_message=record.get(
+                            "_validation_error", "No error message"
+                        ),
                         make=record.get("make"),
                         model=record.get("model"),
                         data=record,
@@ -623,9 +628,7 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
     manager = get_unity_catalog_manager()
     if manager is None:
         logger.warning("Unity Catalog not configured, cannot delete records")
-        raise HTTPException(
-            status_code=503, detail="Database connection not available"
-        )
+        raise HTTPException(status_code=503, detail="Database connection not available")
 
     try:
         # Parse IDs to determine which tables and records to delete
@@ -641,8 +644,9 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
             if len(parts) >= 4:
                 table_name = parts[0] + "_" + parts[1]  # e.g., "tractors_error"
                 make = parts[2] if parts[2] != "unknown" else None
-                model = parts[3].rsplit("_", 1)[0] if parts[3] != "unknown" else None
-                
+                model_part = parts[3].rsplit("_", 1)[0]
+                model = model_part if parts[3] != "unknown" else None
+
                 if table_name in deletions_by_table:
                     deletions_by_table[table_name].append((make, model))
 
@@ -656,24 +660,24 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
                 # For simplicity, we'll delete records matching make and model
                 # In a production system, you'd want more precise identification
                 conn = manager._get_connection()
-                full_table_name = (
-                    f"{manager.config.catalog_name}.{manager.config.schema_name}.{table_name}"
-                )
+                full_table_name = f"{manager.config.catalog_name}.{manager.config.schema_name}.{table_name}"
 
                 for make, model in records:
                     where_clauses = []
                     params = []
-                    
+
                     if make:
                         where_clauses.append("make = ?")
                         params.append(make)
                     if model:
                         where_clauses.append("model = ?")
                         params.append(model)
-                    
+
                     if where_clauses:
                         where_clause = " AND ".join(where_clauses)
-                        delete_stmt = f"DELETE FROM {full_table_name} WHERE {where_clause};"
+                        delete_stmt = (
+                            f"DELETE FROM {full_table_name} WHERE {where_clause};"
+                        )
                         conn.execute(delete_stmt, params)
                         total_deleted += 1
 

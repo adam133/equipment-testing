@@ -278,8 +278,8 @@ class TableManager:
         """
 
         # Execute delete
-        result = conn.execute(delete_stmt, ids)
-        
+        conn.execute(delete_stmt, ids)
+
         # Get number of rows affected if available
         # Note: DuckDB's executemany/execute may not return affected rows directly
         # We'll return the count of IDs provided as an approximation
