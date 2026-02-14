@@ -60,13 +60,19 @@ app = FastAPI(
 
 # Configure CORS for frontend access
 # In development, allow all origins. In production, restrict to specific domains.
-allowed_origins = os.getenv(
-    "ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173"
-).split(",")
+environment = os.getenv("ENVIRONMENT", "development")
 
-# Allow all origins only in development mode
-if os.getenv("ENVIRONMENT") == "development":
+if environment == "development":
+    # Allow all origins in development
     allowed_origins = ["*"]
+else:
+    # In production, get allowed origins from env var
+    # Default includes GitHub Pages and localhost for testing
+    default_origins = (
+        "https://adam133.github.io,http://localhost:3000,http://localhost:5173"
+    )
+    allowed_origins_str = os.getenv("ALLOWED_ORIGINS", default_origins)
+    allowed_origins = [origin.strip() for origin in allowed_origins_str.split(",")]
 
 app.add_middleware(
     CORSMiddleware,
