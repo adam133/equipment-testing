@@ -237,6 +237,55 @@ class TableManager:
         # Execute batch insert
         conn.executemany(insert_stmt, data)
 
+    def delete_records(
+        self, table_name: str, ids: list[str], id_column: str = "id"
+    ) -> int:
+        """Delete records from a Delta table by IDs.
+
+        Args:
+            table_name: Name of the table
+            ids: List of record IDs to delete
+            id_column: Name of the ID column (default: "id")
+
+        Returns:
+            Number of records deleted
+
+        Raises:
+            ValueError: If table_name or id_column contain invalid characters
+
+        Note:
+            This method is designed for tables with a dedicated ID column.
+            For error tables that lack native IDs, use direct SQL deletion
+            with make/model filters instead.
+        """
+        if not ids:
+            return 0
+
+        # Validate table name and column name
+        _validate_identifier(table_name, "table_name")
+        _validate_identifier(id_column, "id_column")
+
+        conn = self._get_connection()
+
+        full_table_name = (
+            f"{self.config.catalog_name}.{self.config.schema_name}.{table_name}"
+        )
+
+        # Use parameterized query for safety
+        placeholders = ", ".join(["?" for _ in ids])
+        delete_stmt = f"""
+        DELETE FROM {full_table_name}
+        WHERE {id_column} IN ({placeholders});
+        """
+
+        # Execute delete
+        conn.execute(delete_stmt, ids)
+
+        # Get number of rows affected if available
+        # Note: DuckDB's executemany/execute may not return affected rows directly
+        # We'll return the count of IDs provided as an approximation
+        return len(ids)
+
     def query_table(
         self, table_name: str, filters: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
