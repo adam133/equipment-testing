@@ -571,10 +571,14 @@ async def list_error_records(
                 error_data = manager.query_table(table_name, filters)
                 for record in error_data:
                     # Create a unique ID for this error record
-                    # Use a combination of table and make/model if available
+                    # Use a combination of table and make/model with deterministic hash
+                    import hashlib
+
                     make = record.get("make", "unknown")
                     model = record.get("model", "unknown")
-                    record_hash = hash(str(record))
+                    # Use deterministic hash (MD5) for consistent IDs across requests
+                    record_str = f"{make}_{model}_{str(sorted(record.items()))}"
+                    record_hash = hashlib.md5(record_str.encode()).hexdigest()[:8]
                     record_id = f"{table_name}_{make}_{model}_{record_hash}"
 
                     error_record = ErrorRecord(
@@ -617,10 +621,11 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
         request: List of error record IDs to delete
 
     Note:
-        Since error records don't have native IDs, this implementation
-        uses the ID format: {table_name}_{make}_{model}_{hash} to identify
-        and delete specific records. This is a simplified implementation.
-        A production version might use more robust identification.
+        Error records are identified by synthetic IDs containing make/model.
+        Deletion removes all records matching the make/model combination from
+        the error record ID. This is a simplified implementation suitable for
+        managing scraping errors. For production use with large error tables,
+        consider adding a native ID column to error tables.
     """
     if not request.ids:
         raise HTTPException(status_code=400, detail="No IDs provided for deletion")
@@ -633,55 +638,61 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
     try:
         # Parse IDs to determine which tables and records to delete
         # ID format: {table_name}_{make}_{model}_{hash}
-        deletions_by_table: dict[str, list[tuple[str | None, str | None]]] = {
-            "tractors_error": [],
-            "combines_error": [],
-            "implements_error": [],
+        # Group by table to minimize database operations
+        deletions_by_table: dict[str, set[tuple[str, str]]] = {
+            "tractors_error": set(),
+            "combines_error": set(),
+            "implements_error": set(),
         }
 
         for record_id in request.ids:
-            parts = record_id.split("_", 3)
+            parts = record_id.split("_")
             if len(parts) >= 4:
-                table_name = parts[0] + "_" + parts[1]  # e.g., "tractors_error"
-                make = parts[2] if parts[2] != "unknown" else None
-                model_part = parts[3].rsplit("_", 1)[0]
-                model = model_part if parts[3] != "unknown" else None
+                # Reconstruct table name (e.g., "tractors_error")
+                table_name = f"{parts[0]}_error"
+                make = parts[1] if parts[1] != "unknown" else "unknown"
+                model = parts[2] if parts[2] != "unknown" else "unknown"
 
                 if table_name in deletions_by_table:
-                    deletions_by_table[table_name].append((make, model))
+                    # Use set to avoid duplicate deletions
+                    deletions_by_table[table_name].add((make, model))
 
-        # Delete from each table
+        # Delete from each table using batch operations
         total_deleted = 0
-        for table_name, records in deletions_by_table.items():
-            if not records:
+        for table_name, make_model_pairs in deletions_by_table.items():
+            if not make_model_pairs:
                 continue
 
             try:
-                # For simplicity, we'll delete records matching make and model
-                # In a production system, you'd want more precise identification
                 conn = manager._get_connection()
-                full_table_name = f"{manager.config.catalog_name}.{manager.config.schema_name}.{table_name}"
+                full_table_name = (
+                    f"{manager.config.catalog_name}."
+                    f"{manager.config.schema_name}.{table_name}"
+                )
 
-                for make, model in records:
-                    where_clauses = []
-                    params = []
-
-                    if make:
-                        where_clauses.append("make = ?")
+                # Build a single DELETE statement with multiple conditions
+                conditions = []
+                params = []
+                for make, model in make_model_pairs:
+                    if make != "unknown" and model != "unknown":
+                        conditions.append("(make = ? AND model = ?)")
+                        params.extend([make, model])
+                    elif make != "unknown":
+                        conditions.append("(make = ? AND model IS NULL)")
                         params.append(make)
-                    if model:
-                        where_clauses.append("model = ?")
+                    elif model != "unknown":
+                        conditions.append("(make IS NULL AND model = ?)")
                         params.append(model)
 
-                    if where_clauses:
-                        where_clause = " AND ".join(where_clauses)
-                        delete_stmt = (
-                            f"DELETE FROM {full_table_name} WHERE {where_clause};"
-                        )
-                        conn.execute(delete_stmt, params)
-                        total_deleted += 1
+                if conditions:
+                    where_clause = " OR ".join(conditions)
+                    delete_stmt = f"DELETE FROM {full_table_name} WHERE {where_clause};"
+                    conn.execute(delete_stmt, params)
+                    total_deleted += len(make_model_pairs)
 
-                logger.info(f"Deleted {len(records)} records from {table_name}")
+                logger.info(
+                    f"Deleted {len(make_model_pairs)} error record(s) from {table_name}"
+                )
             except Exception as e:
                 logger.error(f"Failed to delete from {table_name}: {e}")
 

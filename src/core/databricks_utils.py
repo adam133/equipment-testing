@@ -254,8 +254,9 @@ class TableManager:
             ValueError: If table_name or id_column contain invalid characters
 
         Note:
-            For error tables, we'll need to construct unique IDs from
-            the record data since they may not have a standard id column.
+            This method is designed for tables with a dedicated ID column.
+            For error tables that lack native IDs, use direct SQL deletion
+            with make/model filters instead.
         """
         if not ids:
             return 0
