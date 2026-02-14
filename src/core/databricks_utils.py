@@ -7,6 +7,7 @@ hosted on Databricks, or run as an open-source server.
 
 import os
 import re
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -73,6 +74,7 @@ class TableManager:
         self.config = config
         self._connection: duckdb.DuckDBPyConnection | None = None
         self._initialized = False
+        self._last_used: float = 0  # Track last successful operation time
 
     def _get_connection(self) -> duckdb.DuckDBPyConnection:
         """Get or create the DuckDB connection with Unity Catalog.
@@ -84,6 +86,43 @@ class TableManager:
             self._connection = duckdb.connect()
             self._initialize_unity_catalog()
         return self._connection
+
+    def _validate_connection(self) -> bool:
+        """Validate that the current connection is still healthy.
+
+        Returns:
+            True if connection is valid, False otherwise
+        """
+        if self._connection is None or not self._initialized:
+            return False
+
+        try:
+            # Simple query to validate connection is working
+            self._connection.execute("SELECT 1;")
+            return True
+        except Exception:
+            # Connection is stale or broken
+            return False
+
+    def _reset_connection(self) -> duckdb.DuckDBPyConnection:
+        """Reset the connection (close and reinitialize).
+
+        Returns:
+            Fresh DuckDB connection instance
+        """
+        # Close existing connection if any
+        if self._connection is not None:
+            try:
+                self._connection.close()
+            except Exception:
+                pass  # Ignore errors when closing stale connection
+
+        self._connection = None
+        self._initialized = False
+        self._last_used = 0
+
+        # Get fresh connection
+        return self._get_connection()
 
     def _initialize_unity_catalog(self) -> None:
         """Initialize Unity Catalog extensions and connection."""
@@ -191,6 +230,9 @@ class TableManager:
         Note:
             All records must have the same set of keys. For upsert behavior
             (update if exists, insert if not), use MERGE logic separately.
+
+            This method includes automatic retry logic with exponential backoff
+            to handle transient connection issues.
         """
         if not records:
             return
@@ -198,6 +240,7 @@ class TableManager:
         # Validate table name
         _validate_identifier(table_name, "table_name")
 
+        # Prepare insert statement and data once (outside retry loop)
         conn = self._get_connection()
 
         full_table_name = (
@@ -234,8 +277,40 @@ class TableManager:
         # Prepare data as list of tuples
         data = [tuple(record[col] for col in columns) for record in records]
 
-        # Execute batch insert
-        conn.executemany(insert_stmt, data)
+        # Execute batch insert with retry logic
+        max_retries = 3
+        retry_delay = 0.5  # Start with 500ms
+
+        for attempt in range(max_retries):
+            try:
+                # Check if connection is still healthy before using it
+                if attempt > 0 or not self._validate_connection():
+                    conn = self._reset_connection()
+
+                # Execute batch insert
+                conn.executemany(insert_stmt, data)
+                self._last_used = time.time()
+                return  # Success
+
+            except Exception as e:
+                # Connection might be stale, prepare for retry
+                if attempt < max_retries - 1:
+                    # Not the last attempt, wait and retry with fresh connection
+                    wait_time = retry_delay * (2**attempt)  # Exponential backoff
+                    import logging
+
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        f"Attempt {attempt + 1} failed: {type(e).__name__}: {e}. "
+                        f"Retrying in {wait_time:.2f}s with fresh connection..."
+                    )
+                    time.sleep(wait_time)
+                    # Force connection reset on next iteration
+                    self._connection = None
+                    self._initialized = False
+                else:
+                    # Last attempt failed, raise the error
+                    raise
 
     def delete_records(
         self, table_name: str, ids: list[str], id_column: str = "id"
@@ -300,11 +375,13 @@ class TableManager:
 
         Raises:
             ValueError: If table_name or filter keys contain invalid characters
+
+        Note:
+            This method includes automatic retry logic with exponential backoff
+            to handle transient connection issues.
         """
         # Validate table name
         _validate_identifier(table_name, "table_name")
-
-        conn = self._get_connection()
 
         full_table_name = (
             f"{self.config.catalog_name}.{self.config.schema_name}.{table_name}"
@@ -339,16 +416,53 @@ class TableManager:
             where_clause = " AND ".join(conditions)
             query += f" WHERE {where_clause}"
 
-        cursor = conn.execute(query, params) if params else conn.execute(query)
-        result = cursor.fetchall()
+        # Execute query with retry logic
+        max_retries = 3
+        retry_delay = 0.5  # Start with 500ms
 
-        # Get column names
-        description = cursor.description
-        if description:
-            columns = [desc[0] for desc in description]
-            # Convert to list of dicts
-            return [dict(zip(columns, row, strict=False)) for row in result]
+        for attempt in range(max_retries):
+            try:
+                # Check if connection is still healthy before using it
+                if attempt > 0 or not self._validate_connection():
+                    conn = self._reset_connection()
+                else:
+                    conn = self._get_connection()
 
+                cursor = conn.execute(query, params) if params else conn.execute(query)
+                result = cursor.fetchall()
+
+                # Get column names
+                description = cursor.description
+                if description:
+                    columns = [desc[0] for desc in description]
+                    # Convert to list of dicts
+                    self._last_used = time.time()
+                    return [dict(zip(columns, row, strict=False)) for row in result]
+
+                self._last_used = time.time()
+                return []
+
+            except Exception as e:
+                # Connection might be stale, prepare for retry
+                if attempt < max_retries - 1:
+                    # Not the last attempt, wait and retry with fresh connection
+                    wait_time = retry_delay * (2**attempt)  # Exponential backoff
+                    import logging
+
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        f"Query attempt {attempt + 1} failed: {type(e).__name__}: {e}. "
+                        f"Retrying in {wait_time:.2f}s with fresh connection..."
+                    )
+                    time.sleep(wait_time)
+                    # Force connection reset on next iteration
+                    self._connection = None
+                    self._initialized = False
+                else:
+                    # Last attempt failed, raise the error
+                    raise
+
+        # This line should never be reached (all paths return or raise above)
         return []
 
     def get_table_schema(self, table_name: str) -> dict[str, str]:
