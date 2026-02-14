@@ -176,13 +176,17 @@ class UnityCatalogWriterPipeline:
         self.spider.logger.info("Closing Unity Catalog writer pipeline")
         # Flush remaining items
         if self.items_buffer:
-            self.spider.logger.info(f"Flushing {len(self.items_buffer)} remaining items")
+            self.spider.logger.info(
+                f"Flushing {len(self.items_buffer)} remaining items"
+            )
             self._write_batch()
         else:
             self.spider.logger.info("No items in buffer to flush")
 
         if self.error_items_buffer:
-            self.spider.logger.info(f"Flushing {len(self.error_items_buffer)} remaining error items")
+            self.spider.logger.info(
+                f"Flushing {len(self.error_items_buffer)} remaining error items"
+            )
             self._write_error_batch()
         else:
             self.spider.logger.info("No error items in buffer to flush")
@@ -206,10 +210,63 @@ class UnityCatalogWriterPipeline:
                     f"✗ Error closing Unity Catalog connection: {e}"
                 )
         else:
-            self.spider.logger.warning("No table manager to close (was never initialized)")
+            self.spider.logger.warning(
+                "No table manager to close (was never initialized)"
+            )
 
         self.spider.logger.info("Unity Catalog writer pipeline closed")
         self.spider.logger.info("=" * 60)
+
+    def _normalize_error_item(self, error_item: dict, category: str) -> dict:
+        """Normalize error item to have consistent schema with all expected fields.
+
+        Error items may have inconsistent schemas due to partial scraping or validation
+        failures. This method ensures all items have the same fields by adding missing
+        fields with None values based on the Pydantic model for the category.
+
+        Args:
+            error_item: The error item dictionary to normalize
+            category: The equipment category (tractor, combine, implement)
+
+        Returns:
+            Normalized error item with all expected fields
+        """
+        from typing import Any
+
+        from core.models import Combine, Implement, Tractor
+
+        # Map category to Pydantic model class
+        model_class: Any = {
+            "tractor": Tractor,
+            "combine": Combine,
+            "implement": Implement,
+        }.get(category)
+
+        if not model_class:
+            # Unknown category, return as-is
+            return error_item
+
+        # Get all expected fields from the model
+        expected_fields = set(model_class.model_fields.keys())
+
+        # Get current fields (excluding error metadata fields)
+        current_fields = set(error_item.keys()) - {"_validation_error", "_error_type"}
+
+        # Create normalized copy with all expected fields
+        normalized = error_item.copy()
+
+        # Add missing fields with None
+        for field in expected_fields - current_fields:
+            normalized[field] = None
+
+        # Remove any extra fields that aren't in the model
+        # (keep error metadata fields though)
+        extra_fields = current_fields - expected_fields
+        for field in extra_fields:
+            if field not in {"_validation_error", "_error_type"}:
+                del normalized[field]
+
+        return normalized
 
     def process_item(self, item: dict) -> dict:
         """Process an item by adding it to the appropriate buffer.
@@ -329,12 +386,12 @@ class UnityCatalogWriterPipeline:
                     f"  ✓ Successfully wrote {len(items_by_category['implement'])} implements"
                 )
 
-            self.spider.logger.info(f"✓ Batch write completed successfully")
+            self.spider.logger.info("✓ Batch write completed successfully")
 
         except Exception as e:
             self.spider.logger.error(
                 f"✗ Error writing batch to Unity Catalog: {type(e).__name__}: {e}",
-                exc_info=True
+                exc_info=True,
             )
 
         self.items_buffer = []
@@ -343,8 +400,7 @@ class UnityCatalogWriterPipeline:
         """Write buffered error items to Unity Catalog error tables."""
         batch_size = len(self.error_items_buffer)
         self.spider.logger.info(
-            f"→ Writing batch of {batch_size} error items to "
-            "Unity Catalog error tables"
+            f"→ Writing batch of {batch_size} error items to Unity Catalog error tables"
         )
 
         if not self.table_manager:
@@ -366,7 +422,9 @@ class UnityCatalogWriterPipeline:
             for error_item in self.error_items_buffer:
                 category = error_item.get("category")
                 if category in error_items_by_category:
-                    error_items_by_category[category].append(error_item)
+                    # Normalize error item to ensure consistent schema
+                    normalized_item = self._normalize_error_item(error_item, category)
+                    error_items_by_category[category].append(normalized_item)
                 else:
                     self.spider.logger.warning(
                         f"Unknown category '{category}' for error item: "
@@ -421,12 +479,12 @@ class UnityCatalogWriterPipeline:
                     "failed implements to error table"
                 )
 
-            self.spider.logger.info(f"✓ Error batch write completed successfully")
+            self.spider.logger.info("✓ Error batch write completed successfully")
 
         except Exception as e:
             self.spider.logger.error(
                 f"✗ Error writing error batch to Unity Catalog: {type(e).__name__}: {e}",
-                exc_info=True
+                exc_info=True,
             )
 
         self.error_items_buffer = []

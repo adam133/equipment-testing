@@ -339,6 +339,120 @@ class TestUnityCatalogWriterPipeline:
         assert len(pipeline.error_items_buffer) == 1
         assert pipeline.error_items_buffer[0] == error_item
 
+    def test_normalize_error_item_adds_missing_fields(self, pipeline, mock_spider):
+        """Test that _normalize_error_item adds missing fields with None."""
+        # Set up the crawler attribute
+        pipeline.crawler = Mock()
+        pipeline.crawler.spider = mock_spider
+
+        pipeline.open_spider()
+
+        # Create an error item with only a few fields
+        error_item = {
+            "make": "John Deere",
+            "model": "5075E",
+            "category": "tractor",
+            "_validation_error": "Some validation error",
+            "_error_type": "ValidationError",
+        }
+
+        # Normalize the error item
+        normalized = pipeline._normalize_error_item(error_item, "tractor")
+
+        # Should have all tractor model fields
+        from core.models import Tractor
+
+        expected_fields = set(Tractor.model_fields.keys())
+
+        # Check that all expected fields are present
+        for field in expected_fields:
+            assert field in normalized, f"Missing field: {field}"
+
+        # Original fields should be preserved
+        assert normalized["make"] == "John Deere"
+        assert normalized["model"] == "5075E"
+        assert normalized["category"] == "tractor"
+
+        # Error metadata should be preserved
+        assert normalized["_validation_error"] == "Some validation error"
+        assert normalized["_error_type"] == "ValidationError"
+
+        # Missing fields should be None
+        assert normalized.get("pto_hp") is None
+        assert normalized.get("engine_hp") is None
+
+    def test_normalize_error_item_removes_extra_fields(self, pipeline, mock_spider):
+        """Test that _normalize_error_item removes fields not in the model."""
+        # Set up the crawler attribute
+        pipeline.crawler = Mock()
+        pipeline.crawler.spider = mock_spider
+
+        pipeline.open_spider()
+
+        # Create an error item with extra fields not in the model
+        error_item = {
+            "make": "John Deere",
+            "model": "5075E",
+            "category": "tractor",
+            "extra_field_1": "should be removed",
+            "extra_field_2": "also removed",
+            "_validation_error": "Some validation error",
+            "_error_type": "ValidationError",
+        }
+
+        # Normalize the error item
+        normalized = pipeline._normalize_error_item(error_item, "tractor")
+
+        # Extra fields should be removed (but error metadata preserved)
+        assert "extra_field_1" not in normalized
+        assert "extra_field_2" not in normalized
+        assert "_validation_error" in normalized
+        assert "_error_type" in normalized
+
+    def test_normalize_error_item_consistent_schemas(self, pipeline, mock_spider):
+        """Test that normalizing multiple error items creates consistent schemas."""
+        # Set up the crawler attribute
+        pipeline.crawler = Mock()
+        pipeline.crawler.spider = mock_spider
+
+        pipeline.open_spider()
+
+        # Create multiple error items with different fields
+        error_item_1 = {
+            "make": "John Deere",
+            "model": "5075E",
+            "category": "tractor",
+            "pto_hp": 65,
+            "engine_hp": 75,
+            "_validation_error": "Error 1",
+            "_error_type": "ValidationError",
+        }
+
+        error_item_2 = {
+            "make": "Case IH",
+            "model": "Farmall 100A",
+            "category": "tractor",
+            "weight_lbs": 5500,
+            "wheelbase_inches": 85,
+            "_validation_error": "Error 2",
+            "_error_type": "ValidationError",
+        }
+
+        # Normalize both items
+        normalized_1 = pipeline._normalize_error_item(error_item_1, "tractor")
+        normalized_2 = pipeline._normalize_error_item(error_item_2, "tractor")
+
+        # Both should have exactly the same set of keys
+        assert set(normalized_1.keys()) == set(normalized_2.keys())
+
+        # Should include all tractor model fields
+        from core.models import Tractor
+
+        expected_fields = set(Tractor.model_fields.keys())
+        for field in expected_fields:
+            assert field in normalized_1
+            assert field in normalized_2
+
 
 class TestPipelineConfiguration:
     """Tests for pipeline configuration from settings."""
