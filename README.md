@@ -8,9 +8,10 @@ A public, community-driven agricultural equipment database using a Python-centri
 
 ## 🚀 Live Demo
 
-**Frontend**: [https://adam133.github.io/equipment-testing/](https://adam133.github.io/equipment-testing/)
+**Frontend**: [https://adam133.github.io/equipment-testing/](https://adam133.github.io/equipment-testing/)  
+**Backend API**: Deployed on Google Cloud Run (us-central1)
 
-The frontend is currently deployed with mock data for demonstration purposes. It showcases the search, filtering, and browsing capabilities with sample tractors, combines, and implements.
+The frontend is connected to a live FastAPI backend running on Google Cloud Platform, which queries Unity Catalog Delta tables for real agricultural equipment data.
 
 ## 🌾 About
 
@@ -430,14 +431,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
 - [ ] Integrate DuckDB for queries
 - [ ] Add authentication/rate limiting
 - [ ] Implement contribution workflow
-- [ ] Deploy API to production
+- [x] Deploy API to production
 
 ### Phase 4: Frontend
 - [x] Build React search interface
 - [x] Add filtering and sorting
 - [x] Deploy to GitHub Pages
 - [ ] Implement contribution form
-- [ ] Connect to real API backend
+- [x] Connect to real API backend
 
 ### Phase 5: Community Features
 - [ ] Automated contribution review
