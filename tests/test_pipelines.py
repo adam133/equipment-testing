@@ -163,7 +163,7 @@ class TestUnityCatalogWriterPipeline:
         """Test that pipeline initializes correctly."""
         assert pipeline.items_buffer == []
         assert pipeline.error_items_buffer == []
-        assert pipeline.buffer_size == 100
+        assert pipeline.buffer_size == 10
         assert pipeline.table_manager is None
 
     def test_open_spider(self, pipeline, mock_spider):
