@@ -172,7 +172,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         # Buffers should be reset
         assert pipeline.items_buffer == []
@@ -184,12 +184,12 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         # Add some items to buffer
         pipeline.items_buffer = [{"test": "item"}]
 
-        pipeline.close_spider(mock_spider)
+        pipeline.close_spider()
 
         # Buffer should be cleared after close
         assert len(pipeline.items_buffer) == 0
@@ -202,7 +202,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         result = pipeline.process_item(valid_tractor_item)
 
@@ -219,7 +219,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         items = [
             {
@@ -243,14 +243,14 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
         pipeline.process_item(valid_tractor_item)
 
         # Buffer should have item
         assert len(pipeline.items_buffer) == 1
 
         # Close spider (should attempt to flush)
-        pipeline.close_spider(mock_spider)
+        pipeline.close_spider()
 
         # After close, buffer should be empty (even if write failed due to no
         # connection). The _write_batch method clears the buffer regardless of
@@ -263,7 +263,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         # Create an error item
         error_item = {
@@ -289,7 +289,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         error_item = {
             "make": "John Deere",
@@ -304,7 +304,7 @@ class TestUnityCatalogWriterPipeline:
         assert len(pipeline.error_items_buffer) == 1
 
         # Close spider (should attempt to flush)
-        pipeline.close_spider(mock_spider)
+        pipeline.close_spider()
 
         # After close, error buffer should be empty
         assert len(pipeline.error_items_buffer) == 0
@@ -317,7 +317,7 @@ class TestUnityCatalogWriterPipeline:
         pipeline.crawler = Mock()
         pipeline.crawler.spider = mock_spider
 
-        pipeline.open_spider(mock_spider)
+        pipeline.open_spider()
 
         # Process valid item
         pipeline.process_item(valid_tractor_item)

@@ -139,13 +139,9 @@ class UnityCatalogWriterPipeline:
             raise RuntimeError("Spider not initialized")
         return self.crawler.spider
 
-    def open_spider(self, spider: Spider) -> None:
-        """Called when spider is opened.
-
-        Args:
-            spider: The spider instance that was opened
-        """
-        spider.logger.info("Unity Catalog writer pipeline opened")
+    def open_spider(self) -> None:
+        """Called when spider is opened."""
+        self.spider.logger.info("Unity Catalog writer pipeline opened")
         self.items_buffer = []
         self.error_items_buffer = []
 
@@ -154,19 +150,15 @@ class UnityCatalogWriterPipeline:
             from core.databricks_utils import get_table_manager
 
             self.table_manager = get_table_manager()
-            spider.logger.info("Connected to Unity Catalog")
+            self.spider.logger.info("Connected to Unity Catalog")
         except Exception as e:
-            spider.logger.warning(
+            self.spider.logger.warning(
                 f"Could not connect to Unity Catalog: {e}. "
                 "Items will be buffered but not written."
             )
 
-    def close_spider(self, spider: Spider) -> None:
-        """Called when spider is closed. Flush remaining items.
-
-        Args:
-            spider: The spider instance that was closed
-        """
+    def close_spider(self) -> None:
+        """Called when spider is closed. Flush remaining items."""
         if self.items_buffer:
             self._write_batch()
 
@@ -177,13 +169,13 @@ class UnityCatalogWriterPipeline:
         if self.table_manager:
             try:
                 self.table_manager.close()
-                spider.logger.info("Closed Unity Catalog connection")
+                self.spider.logger.info("Closed Unity Catalog connection")
             except Exception as e:
-                spider.logger.warning(
+                self.spider.logger.warning(
                     f"Error closing Unity Catalog connection: {e}"
                 )
 
-        spider.logger.info("Unity Catalog writer pipeline closed")
+        self.spider.logger.info("Unity Catalog writer pipeline closed")
 
     def process_item(self, item: dict) -> dict:
         """Process an item by adding it to the appropriate buffer.
