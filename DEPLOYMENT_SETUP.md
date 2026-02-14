@@ -24,7 +24,7 @@ These secrets are required for the `.github/workflows/deploy-cloud-run.yml` work
 | `GCP_SERVICE_ACCOUNT` | Service account email for deployment | `github-actions@your-project.iam.gserviceaccount.com` |
 | `GCP_PROJECT_ID` | Google Cloud project ID | `your-gcp-project-id` |
 | `GCP_ARTIFACT_REPOSITORY` | Artifact Registry repository name | `openagdb` |
-| `ALLOWED_ORIGINS` | Comma-separated CORS origins | `https://adam133.github.io` |
+| `ALLOWED_ORIGINS` | (Optional) Comma-separated CORS origins. Defaults to GitHub Pages + localhost. | `https://adam133.github.io,https://custom-domain.com` |
 
 **Note**: The Databricks credentials (`databricks-token` and `databricks-host`) should be stored in Google Cloud Secret Manager, not GitHub Secrets. The deployment workflow references them from Secret Manager.
 
@@ -68,19 +68,19 @@ gcloud run services describe openagdb-api \
 4. Value: The Cloud Run URL from Step 1 (e.g., `https://openagdb-api-abc123-uc.a.run.app`)
 5. Click **Add secret**
 
-### Step 3: Update ALLOWED_ORIGINS Secret
+### Step 3: Update ALLOWED_ORIGINS Secret (Optional)
 
-The backend needs to allow requests from the GitHub Pages frontend:
+The backend now includes `https://adam133.github.io` in the default allowed origins, so this step is optional. However, if you need to customize the allowed origins:
 
 1. In repository **Settings → Secrets and variables → Actions**
-2. Find the `ALLOWED_ORIGINS` secret
-3. Click the **Update** button
-4. Set the value to: `https://adam133.github.io`
+2. Find or create the `ALLOWED_ORIGINS` secret
+3. Click the **Update** (or **New repository secret**) button
+4. Set the value to your desired origins (e.g., `https://adam133.github.io`)
 5. If you need multiple origins (e.g., for local development), separate them with commas:
    ```
    https://adam133.github.io,http://localhost:5173
    ```
-6. Click **Update secret**
+6. Click **Update secret** (or **Add secret**)
 
 ### Step 4: Redeploy Backend (if needed)
 
@@ -131,8 +131,10 @@ Access to fetch at 'https://...' from origin 'https://adam133.github.io' has bee
 ```
 
 **Solution**: 
-1. Verify the `ALLOWED_ORIGINS` secret includes `https://adam133.github.io`
-2. Redeploy the backend (Step 4 above)
+1. The default CORS configuration now includes `https://adam133.github.io`, so this should work out of the box
+2. If you still see CORS errors after deployment, verify the backend is using the latest code
+3. If you've customized `ALLOWED_ORIGINS`, verify it includes `https://adam133.github.io`
+4. Redeploy the backend to apply the latest configuration
 
 ### Frontend still uses localhost:8000
 
