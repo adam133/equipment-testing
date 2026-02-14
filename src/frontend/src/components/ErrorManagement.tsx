@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { mockApi, ErrorRecord } from '../lib/mockApi';
+import { api, ErrorRecord } from '../lib/api';
 import './ErrorManagement.css';
 
 export function ErrorManagement() {
@@ -25,7 +25,7 @@ export function ErrorManagement() {
   const loadErrors = async () => {
     setLoading(true);
     try {
-      const data = await mockApi.getErrorRecords();
+      const data = await api.getErrorRecords();
       setErrors(data);
     } catch (error) {
       console.error('Failed to load error records:', error);
@@ -80,7 +80,7 @@ export function ErrorManagement() {
 
     setDeleting(true);
     try {
-      await mockApi.deleteErrorRecords(Array.from(selectedIds));
+      await api.deleteErrorRecords(Array.from(selectedIds));
       // Remove deleted errors from local state
       setErrors(errors.filter(err => !selectedIds.has(err.id)));
       setSelectedIds(new Set());
@@ -100,7 +100,7 @@ export function ErrorManagement() {
 
     setDeleting(true);
     try {
-      await mockApi.deleteErrorRecords([id]);
+      await api.deleteErrorRecords([id]);
       // Remove deleted error from local state
       setErrors(errors.filter(err => err.id !== id));
       // Remove from selected if it was selected

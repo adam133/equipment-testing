@@ -42,6 +42,16 @@ export interface Stats {
   implements: number;
 }
 
+export interface ErrorRecord {
+  id: string;
+  category: 'tractor' | 'combine' | 'implement';
+  error_type: string;
+  error_message: string;
+  make?: string;
+  model?: string;
+  data: Record<string, any>;
+}
+
 // Get API base URL from environment variable or use default
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -113,5 +123,46 @@ export const api = {
       throw new Error(`Failed to fetch stats: ${response.statusText}`);
     }
     return response.json();
+  },
+
+  // Get error records
+  async getErrorRecords(filters?: {
+    category?: string;
+    error_type?: string;
+  }): Promise<ErrorRecord[]> {
+    let url = `${API_BASE_URL}/errors`;
+    const params = new URLSearchParams();
+    
+    if (filters?.category) {
+      params.append('category', filters.category);
+    }
+    if (filters?.error_type) {
+      params.append('error_type', filters.error_type);
+    }
+    
+    if (params.toString()) {
+      url += `?${params.toString()}`;
+    }
+    
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch error records: ${response.statusText}`);
+    }
+    return response.json();
+  },
+
+  // Delete error records by IDs
+  async deleteErrorRecords(ids: string[]): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/errors/batch`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids }),
+    });
+    
+    if (!response.ok) {
+      throw new Error(`Failed to delete error records: ${response.statusText}`);
+    }
   },
 };

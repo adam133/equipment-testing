@@ -534,17 +534,74 @@ async def list_error_records(
 
     Returns:
         List of error records matching filters
-
-    Note:
-        This is a placeholder. Actual implementation would query Unity Catalog
-        error tables (tractors_error, combines_error, implements_error).
     """
-    # Placeholder for actual query logic
-    # In production, this would:
-    # 1. Connect to Unity Catalog using databricks_utils (DuckDB)
-    # 2. Query the appropriate error tables based on filters
-    # 3. Execute query and return results
-    return []
+    manager = get_unity_catalog_manager()
+    if manager is None:
+        logger.warning("Unity Catalog not configured, returning empty list")
+        return []
+
+    try:
+        # Build filters dictionary
+        filters: dict[str, Any] = {}
+        if error_type:
+            filters["_error_type"] = error_type
+
+        # Determine which error tables to query based on category
+        all_errors: list[ErrorRecord] = []
+
+        # Map of table names to query
+        tables_to_query: list[tuple[str, EquipmentCategory]] = []
+        if category is None:
+            # Query all error tables
+            tables_to_query = [
+                ("tractors_error", EquipmentCategory.TRACTOR),
+                ("combines_error", EquipmentCategory.COMBINE),
+                ("implements_error", EquipmentCategory.IMPLEMENT),
+            ]
+        elif category == EquipmentCategory.TRACTOR:
+            tables_to_query = [("tractors_error", EquipmentCategory.TRACTOR)]
+        elif category == EquipmentCategory.COMBINE:
+            tables_to_query = [("combines_error", EquipmentCategory.COMBINE)]
+        elif category == EquipmentCategory.IMPLEMENT:
+            tables_to_query = [("implements_error", EquipmentCategory.IMPLEMENT)]
+
+        # Query each error table
+        for table_name, cat in tables_to_query:
+            try:
+                error_data = manager.query_table(table_name, filters)
+                for record in error_data:
+                    # Create a unique ID for this error record
+                    # Use a combination of table and make/model if available
+                    record_id = f"{table_name}_{record.get('make', 'unknown')}_{record.get('model', 'unknown')}_{hash(str(record))}"
+                    
+                    error_record = ErrorRecord(
+                        id=record_id,
+                        category=cat,
+                        error_type=record.get("_error_type", "Unknown"),
+                        error_message=record.get("_validation_error", "No error message"),
+                        make=record.get("make"),
+                        model=record.get("model"),
+                        data=record,
+                    )
+                    all_errors.append(error_record)
+            except Exception as e:
+                logger.warning(f"Failed to query {table_name}: {e}")
+
+        # Apply pagination
+        total = len(all_errors)
+        all_errors = all_errors[offset : offset + limit]
+
+        logger.info(
+            f"Returning {len(all_errors)} of {total} error records "
+            f"(limit={limit}, offset={offset})"
+        )
+        return all_errors
+
+    except Exception as e:
+        logger.error(f"Error querying error records: {e}")
+        raise HTTPException(
+            status_code=500, detail="Failed to query error records"
+        ) from e
 
 
 @app.delete("/errors/batch", status_code=204)
@@ -555,16 +612,82 @@ async def batch_delete_errors(request: BatchDeleteRequest) -> None:
         request: List of error record IDs to delete
 
     Note:
-        This is a placeholder. Actual implementation would delete records
-        from Unity Catalog error tables.
+        Since error records don't have native IDs, this implementation
+        uses the ID format: {table_name}_{make}_{model}_{hash} to identify
+        and delete specific records. This is a simplified implementation.
+        A production version might use more robust identification.
     """
-    # Placeholder for actual deletion logic
-    # In production, this would:
-    # 1. Connect to Unity Catalog using databricks_utils (DuckDB)
-    # 2. Delete records from appropriate error tables
-    # 3. Return success status
     if not request.ids:
         raise HTTPException(status_code=400, detail="No IDs provided for deletion")
+
+    manager = get_unity_catalog_manager()
+    if manager is None:
+        logger.warning("Unity Catalog not configured, cannot delete records")
+        raise HTTPException(
+            status_code=503, detail="Database connection not available"
+        )
+
+    try:
+        # Parse IDs to determine which tables and records to delete
+        # ID format: {table_name}_{make}_{model}_{hash}
+        deletions_by_table: dict[str, list[tuple[str | None, str | None]]] = {
+            "tractors_error": [],
+            "combines_error": [],
+            "implements_error": [],
+        }
+
+        for record_id in request.ids:
+            parts = record_id.split("_", 3)
+            if len(parts) >= 4:
+                table_name = parts[0] + "_" + parts[1]  # e.g., "tractors_error"
+                make = parts[2] if parts[2] != "unknown" else None
+                model = parts[3].rsplit("_", 1)[0] if parts[3] != "unknown" else None
+                
+                if table_name in deletions_by_table:
+                    deletions_by_table[table_name].append((make, model))
+
+        # Delete from each table
+        total_deleted = 0
+        for table_name, records in deletions_by_table.items():
+            if not records:
+                continue
+
+            try:
+                # For simplicity, we'll delete records matching make and model
+                # In a production system, you'd want more precise identification
+                conn = manager._get_connection()
+                full_table_name = (
+                    f"{manager.config.catalog_name}.{manager.config.schema_name}.{table_name}"
+                )
+
+                for make, model in records:
+                    where_clauses = []
+                    params = []
+                    
+                    if make:
+                        where_clauses.append("make = ?")
+                        params.append(make)
+                    if model:
+                        where_clauses.append("model = ?")
+                        params.append(model)
+                    
+                    if where_clauses:
+                        where_clause = " AND ".join(where_clauses)
+                        delete_stmt = f"DELETE FROM {full_table_name} WHERE {where_clause};"
+                        conn.execute(delete_stmt, params)
+                        total_deleted += 1
+
+                logger.info(f"Deleted {len(records)} records from {table_name}")
+            except Exception as e:
+                logger.error(f"Failed to delete from {table_name}: {e}")
+
+        logger.info(f"Successfully deleted {total_deleted} error records")
+
+    except Exception as e:
+        logger.error(f"Error deleting error records: {e}")
+        raise HTTPException(
+            status_code=500, detail="Failed to delete error records"
+        ) from e
 
 
 def main() -> None:
