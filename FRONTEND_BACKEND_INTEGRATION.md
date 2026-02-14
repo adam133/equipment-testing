@@ -191,21 +191,48 @@ These optimizations are documented for future enhancement but do not affect the 
 
 ## Production Deployment
 
-For production deployment:
+### Backend Deployment (Cloud Run)
 
-1. Build the frontend:
-   ```bash
-   cd src/frontend
-   npm run build
-   ```
+The backend is deployed to Google Cloud Run with the following configuration:
 
-2. Set the API URL environment variable:
-   ```bash
-   export VITE_API_URL=https://api.your-domain.com
-   ```
+- **Service Name**: `openagdb-api`
+- **Region**: `us-central1`
+- **Authentication**: Unauthenticated (public API)
 
-3. Deploy the backend as a containerized service
+Required GitHub Secrets for backend deployment:
+- `GCP_WORKLOAD_IDENTITY_PROVIDER`: Workload identity provider for authentication
+- `GCP_SERVICE_ACCOUNT`: Service account email
+- `GCP_PROJECT_ID`: Google Cloud project ID
+- `GCP_ARTIFACT_REPOSITORY`: Artifact registry repository name
+- `ALLOWED_ORIGINS`: Comma-separated list of allowed CORS origins (must include `https://adam133.github.io`)
+- `databricks-token`: Secret Manager secret containing Databricks access token
+- `databricks-host`: Secret Manager secret containing Databricks host URL
 
-4. Deploy the frontend static files to a CDN or static hosting service
+### Frontend Deployment (GitHub Pages)
 
-5. Configure Unity Catalog credentials in the backend environment
+The frontend is deployed to GitHub Pages at `https://adam133.github.io/equipment-testing/`.
+
+Required GitHub Secrets for frontend deployment:
+- `BACKEND_API_URL`: The Cloud Run backend URL (e.g., `https://openagdb-api-[hash]-uc.a.run.app`)
+
+The frontend build process uses the `VITE_API_URL` environment variable to configure the API endpoint. This is automatically set during the GitHub Actions build from the `BACKEND_API_URL` secret.
+
+### Setting Up Production Deployment
+
+1. **Deploy the Backend**:
+   - Push changes to the `main` branch that affect `src/api/**` or `src/core/**`
+   - GitHub Actions will build and deploy to Cloud Run
+   - Note the Cloud Run service URL from the deployment output
+
+2. **Configure GitHub Secrets**:
+   - Set `BACKEND_API_URL` secret to the Cloud Run service URL
+   - Ensure `ALLOWED_ORIGINS` includes `https://adam133.github.io`
+
+3. **Deploy the Frontend**:
+   - Push changes to the `main` branch that affect `src/frontend/**`
+   - GitHub Actions will build with the backend URL and deploy to GitHub Pages
+
+4. **Verify Integration**:
+   - Visit `https://adam133.github.io/equipment-testing/`
+   - Open browser console (F12) and check for API calls to the Cloud Run URL
+   - Verify that equipment data is loaded from the backend
