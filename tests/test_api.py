@@ -169,3 +169,41 @@ def test_batch_delete_errors_empty_list():
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 400
+
+
+def test_cors_headers_present():
+    """Test that CORS headers are present in responses."""
+    response = client.get(
+        "/health",
+        headers={"Origin": "https://adam133.github.io"},
+    )
+    assert response.status_code == 200
+    # Check that CORS headers are present
+    assert "access-control-allow-origin" in response.headers
+
+
+def test_cors_github_pages_origin_allowed():
+    """Test that GitHub Pages origin is allowed."""
+    # Simulate a preflight OPTIONS request from GitHub Pages
+    response = client.options(
+        "/stats",
+        headers={
+            "Origin": "https://adam133.github.io",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    # Should not be rejected (status 200 or 204)
+    assert response.status_code in [200, 204]
+    # Check CORS headers
+    assert "access-control-allow-origin" in response.headers
+
+
+def test_cors_actual_request_from_github_pages():
+    """Test actual API request from GitHub Pages origin."""
+    response = client.get(
+        "/stats",
+        headers={"Origin": "https://adam133.github.io"},
+    )
+    assert response.status_code == 200
+    # Should have CORS headers in response
+    assert "access-control-allow-origin" in response.headers
