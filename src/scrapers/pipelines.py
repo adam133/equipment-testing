@@ -108,7 +108,7 @@ class UnityCatalogWriterPipeline:
         """Initialize the pipeline."""
         self.items_buffer: list[dict] = []
         self.error_items_buffer: list[dict] = []
-        self.buffer_size = 100  # Write in batches
+        self.buffer_size = 10  # Write in batches
         self.table_manager: TableManager | None = None
         # Track statistics for debugging
         self.items_processed = 0
