@@ -174,7 +174,6 @@ class UnityCatalogWriterPipeline:
         """Called when spider is closed. Flush remaining items."""
         self.spider.logger.info("=" * 60)
         self.spider.logger.info("Closing Unity Catalog writer pipeline")
-        
         # Flush remaining items
         if self.items_buffer:
             self.spider.logger.info(f"Flushing {len(self.items_buffer)} remaining items")
@@ -288,9 +287,9 @@ class UnityCatalogWriterPipeline:
             # Log category breakdown
             self.spider.logger.info(
                 f"  Category breakdown: "
-                f"{len(items_by_category['tractor'])} tractors, "
-                f"{len(items_by_category['combine'])} combines, "
-                f"{len(items_by_category['implement'])} implements"
+                f"{len(items_by_category.get('tractor', []))} tractors, "
+                f"{len(items_by_category.get('combine', []))} combines, "
+                f"{len(items_by_category.get('implement', []))} implements"
             )
 
             # Write to appropriate tables
@@ -377,9 +376,9 @@ class UnityCatalogWriterPipeline:
             # Log category breakdown
             self.spider.logger.info(
                 f"  Error category breakdown: "
-                f"{len(error_items_by_category['tractor'])} tractors, "
-                f"{len(error_items_by_category['combine'])} combines, "
-                f"{len(error_items_by_category['implement'])} implements"
+                f"{len(error_items_by_category.get('tractor', []))} tractors, "
+                f"{len(error_items_by_category.get('combine', []))} combines, "
+                f"{len(error_items_by_category.get('implement', []))} implements"
             )
 
             # Write to appropriate error tables
