@@ -408,18 +408,46 @@ class QualityFarmSupplySpider(BaseEquipmentSpider):
             except (ValueError, AttributeError):
                 return None
 
-        # Map year range
+        # Map year range with validation to handle scraped data errors
         years_manufactured = spec_data.get("Years manufactured")
         if years_manufactured and isinstance(years_manufactured, str):
             years = years_manufactured.split("-")
             if len(years) >= 1:
                 try:
-                    mapped_data["year_start"] = int(years[0].strip())
+                    year_start = int(years[0].strip())
+                    # Validate and correct common OCR/scraping errors
+                    if year_start < 100:  # e.g., 93 -> 1993
+                        year_start += 1900
+                    elif 100 <= year_start < 1900:  # e.g., 193 -> 1993
+                        # For 3-digit years like 193, add 1800 to get 1993
+                        year_start += 1800
+                    if 1900 <= year_start <= 2100:
+                        mapped_data["year_start"] = year_start
+                    else:
+                        self.logger.warning(
+                            f"Invalid year_start {year_start} for {make_name} {model_name}"
+                        )
                 except (ValueError, AttributeError):
                     pass
             if len(years) >= 2:
                 try:
-                    mapped_data["year_end"] = int(years[1].strip())
+                    year_end = int(years[1].strip())
+                    # Validate and correct common OCR/scraping errors
+                    if year_end < 100:  # e.g., 99 -> 1999
+                        year_end += 1900
+                    elif 100 <= year_end < 1900:  # e.g., 165 -> 1965
+                        # For 3-digit years like 165, add 1800 to get 1965
+                        year_end += 1800
+                    if year_end > 2100:  # e.g., 19999 -> 1999
+                        # Remove extra digits (likely typo)
+                        year_end_str = str(year_end)[:4]
+                        year_end = int(year_end_str)
+                    if 1900 <= year_end <= 2100:
+                        mapped_data["year_end"] = year_end
+                    else:
+                        self.logger.warning(
+                            f"Invalid year_end {year_end} for {make_name} {model_name}"
+                        )
                 except (ValueError, AttributeError):
                     pass
 
@@ -434,22 +462,46 @@ class QualityFarmSupplySpider(BaseEquipmentSpider):
         transmission_std = spec_data.get("Transmission std")
         if transmission_std and transmission_std != "null":
             # Map common abbreviations to our enum values
+            # Comprehensive mapping based on actual scraper data
             trans_map = {
+                # Manual transmission variants
                 "CM": "manual",
                 "CMT": "manual",
                 "MANUAL": "manual",
+                "SM": "manual",  # Synchro mesh
+                "SYNCHRO": "manual",  # Synchromesh
+                "GEAR": "manual",  # Gear transmission
+                "SG": "manual",  # Sliding gear
+                "SS": "manual",  # Synchro shift
+                "CS": "manual",  # Collar shift
+                "QUAD": "manual",  # Quad range
+                "STD": "manual",  # Standard
+                "CM&PL": "manual",  # Collar mesh & partial lock
+                "PARTIAL SYNC": "manual",  # Partial synchronization
+                # Powershift variants
+                "PS": "powershift",
+                "POWERSHIFT": "powershift",
+                "POWERSYNC": "powershift",  # Power synchronized
+                "PQ": "powershift",  # Power quad
+                # Hydrostatic variants
                 "HYDRO": "hydrostatic",
                 "HYDROSTAT": "hydrostatic",
                 "HYDROSTATIC": "hydrostatic",
-                "PS": "powershift",
-                "POWERSHIFT": "powershift",
+                # CVT/IVT
                 "CVT": "cvt",
                 "IVT": "ivt",
             }
             trans_value = str(transmission_std).strip().upper()
-            mapped_data["transmission_type"] = trans_map.get(
-                trans_value, trans_value.lower()
-            )
+            mapped_value = trans_map.get(trans_value)
+            if mapped_value:
+                mapped_data["transmission_type"] = mapped_value
+            else:
+                # Unknown transmission type - map to "other" instead of failing
+                self.logger.warning(
+                    f"Unknown transmission type '{transmission_std}' for "
+                    f"{make_name} {model_name}, mapping to 'other'"
+                )
+                mapped_data["transmission_type"] = "other"
 
         # Map forward/reverse gears
         fwd_rev_std = spec_data.get("Fwd rev standard")

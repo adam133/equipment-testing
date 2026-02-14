@@ -4,6 +4,16 @@ For more information on Scrapy settings see:
 https://docs.scrapy.org/en/latest/topics/settings.html
 """
 
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+# Look for .env in the project root (3 levels up from this file)
+env_path = Path(__file__).resolve().parents[2] / ".env"
+if env_path.exists():
+    load_dotenv(env_path)
+
 BOT_NAME = "openagdb"
 
 SPIDER_MODULES = ["scrapers.spiders"]

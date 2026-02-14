@@ -157,17 +157,18 @@ class UnityCatalogWriterPipeline:
         self.errors_processed = 0
         self.errors_written = 0
 
-        # Initialize Unity Catalog connection
-        try:
-            from core.databricks_utils import get_table_manager
+        # Initialize Unity Catalog connection - fail immediately if it fails
+        from core.databricks_utils import get_table_manager
 
+        try:
             self.table_manager = get_table_manager()
             self.spider.logger.info("✓ Successfully connected to Unity Catalog")
         except Exception as e:
-            self.spider.logger.warning(
-                f"✗ Could not connect to Unity Catalog: {e}. "
-                "Items will be buffered but not written."
+            self.spider.logger.error(
+                f"✗ Failed to connect to Unity Catalog: {e}. "
+                "Spider will fail immediately."
             )
+            raise
         self.spider.logger.info("=" * 60)
 
     def close_spider(self) -> None:
@@ -316,12 +317,10 @@ class UnityCatalogWriterPipeline:
         )
 
         if not self.table_manager:
-            self.spider.logger.warning(
-                "✗ Table manager not initialized. Skipping batch write. "
-                f"Discarding {batch_size} items."
+            raise RuntimeError(
+                "✗ Table manager not initialized. Cannot write batch. "
+                f"Failing spider with {batch_size} items in buffer."
             )
-            self.items_buffer = []
-            return
 
         try:
             # Group by category in a single pass for efficiency
@@ -351,40 +350,37 @@ class UnityCatalogWriterPipeline:
 
             # Write to appropriate tables
             if items_by_category["tractor"]:
+                count = len(items_by_category["tractor"])
                 self.spider.logger.info(
-                    f"  Inserting {len(items_by_category['tractor'])} records into 'tractors' table..."
+                    f"  Inserting {count} records into 'tractors' table..."
                 )
                 self.table_manager.insert_records(
                     "tractors", items_by_category["tractor"]
                 )
                 self.items_written += len(items_by_category["tractor"])
-                self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(items_by_category['tractor'])} tractors"
-                )
+                self.spider.logger.info(f"  ✓ Successfully wrote {count} tractors")
 
             if items_by_category["combine"]:
+                count = len(items_by_category["combine"])
                 self.spider.logger.info(
-                    f"  Inserting {len(items_by_category['combine'])} records into 'combines' table..."
+                    f"  Inserting {count} records into 'combines' table..."
                 )
                 self.table_manager.insert_records(
                     "combines", items_by_category["combine"]
                 )
                 self.items_written += len(items_by_category["combine"])
-                self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(items_by_category['combine'])} combines"
-                )
+                self.spider.logger.info(f"  ✓ Successfully wrote {count} combines")
 
             if items_by_category["implement"]:
+                count = len(items_by_category["implement"])
                 self.spider.logger.info(
-                    f"  Inserting {len(items_by_category['implement'])} records into 'implements' table..."
+                    f"  Inserting {count} records into 'implements' table..."
                 )
                 self.table_manager.insert_records(
                     "implements", items_by_category["implement"]
                 )
                 self.items_written += len(items_by_category["implement"])
-                self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(items_by_category['implement'])} implements"
-                )
+                self.spider.logger.info(f"  ✓ Successfully wrote {count} implements")
 
             self.spider.logger.info("✓ Batch write completed successfully")
 
@@ -393,7 +389,12 @@ class UnityCatalogWriterPipeline:
                 f"✗ Error writing batch to Unity Catalog: {type(e).__name__}: {e}",
                 exc_info=True,
             )
+            # Clear buffer before re-raising to avoid duplicate writes
+            self.items_buffer = []
+            # Re-raise to fail the spider immediately
+            raise
 
+        # Only clear buffer on success
         self.items_buffer = []
 
     def _write_error_batch(self) -> None:
@@ -404,12 +405,10 @@ class UnityCatalogWriterPipeline:
         )
 
         if not self.table_manager:
-            self.spider.logger.warning(
-                "✗ Table manager not initialized. Skipping error batch write. "
-                f"Discarding {batch_size} error items."
+            raise RuntimeError(
+                "✗ Table manager not initialized. Cannot write error batch. "
+                f"Failing spider with {batch_size} error items in buffer."
             )
-            self.error_items_buffer = []
-            return
 
         try:
             # Group by category in a single pass for efficiency
@@ -441,50 +440,56 @@ class UnityCatalogWriterPipeline:
 
             # Write to appropriate error tables
             if error_items_by_category["tractor"]:
+                count = len(error_items_by_category["tractor"])
                 self.spider.logger.info(
-                    f"  Inserting {len(error_items_by_category['tractor'])} records into 'tractors_error' table..."
+                    f"  Inserting {count} records into 'tractors_error' table..."
                 )
                 self.table_manager.insert_records(
                     "tractors_error", error_items_by_category["tractor"]
                 )
                 self.errors_written += len(error_items_by_category["tractor"])
                 self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(error_items_by_category['tractor'])} "
-                    "failed tractors to error table"
+                    f"  ✓ Successfully wrote {count} failed tractors to error table"
                 )
 
             if error_items_by_category["combine"]:
+                count = len(error_items_by_category["combine"])
                 self.spider.logger.info(
-                    f"  Inserting {len(error_items_by_category['combine'])} records into 'combines_error' table..."
+                    f"  Inserting {count} records into 'combines_error' table..."
                 )
                 self.table_manager.insert_records(
                     "combines_error", error_items_by_category["combine"]
                 )
                 self.errors_written += len(error_items_by_category["combine"])
                 self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(error_items_by_category['combine'])} "
-                    "failed combines to error table"
+                    f"  ✓ Successfully wrote {count} failed combines to error table"
                 )
 
             if error_items_by_category["implement"]:
+                count = len(error_items_by_category["implement"])
                 self.spider.logger.info(
-                    f"  Inserting {len(error_items_by_category['implement'])} records into 'implements_error' table..."
+                    f"  Inserting {count} records into 'implements_error' table..."
                 )
                 self.table_manager.insert_records(
                     "implements_error", error_items_by_category["implement"]
                 )
                 self.errors_written += len(error_items_by_category["implement"])
                 self.spider.logger.info(
-                    f"  ✓ Successfully wrote {len(error_items_by_category['implement'])} "
-                    "failed implements to error table"
+                    f"  ✓ Successfully wrote {count} failed implements to error table"
                 )
 
             self.spider.logger.info("✓ Error batch write completed successfully")
 
         except Exception as e:
-            self.spider.logger.error(
-                f"✗ Error writing error batch to Unity Catalog: {type(e).__name__}: {e}",
-                exc_info=True,
+            error_msg = (
+                f"✗ Error writing error batch to Unity Catalog: "
+                f"{type(e).__name__}: {e}"
             )
+            self.spider.logger.error(error_msg, exc_info=True)
+            # Clear buffer before re-raising to avoid duplicate writes
+            self.error_items_buffer = []
+            # Re-raise to fail the spider immediately
+            raise
 
+        # Only clear buffer on success
         self.error_items_buffer = []

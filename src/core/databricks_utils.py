@@ -97,11 +97,16 @@ class TableManager:
             return False
 
         try:
-            # Simple query to validate connection is working
-            self._connection.execute("SELECT 1;")
+            # Test that the catalog is actually accessible and attached
+            # This forces a real connection to the Unity Catalog API
+            query = (
+                f"SELECT 1 FROM "
+                f"{self.config.catalog_name}.information_schema.tables LIMIT 1;"
+            )
+            self._connection.execute(query)
             return True
         except Exception:
-            # Connection is stale or broken
+            # Connection is stale, broken, or catalog is not accessible
             return False
 
     def _reset_connection(self) -> duckdb.DuckDBPyConnection:
@@ -117,53 +122,93 @@ class TableManager:
             except Exception:
                 pass  # Ignore errors when closing stale connection
 
-        self._connection = None
+        # Create completely fresh connection
+        self._connection = duckdb.connect()
         self._initialized = False
         self._last_used = 0
 
-        # Get fresh connection
-        return self._get_connection()
+        # Always initialize the fresh connection
+        self._initialize_unity_catalog()
+
+        return self._connection
 
     def _initialize_unity_catalog(self) -> None:
         """Initialize Unity Catalog extensions and connection."""
         if self._initialized or self._connection is None:
             return
 
-        # Install and load required extensions
-        self._connection.execute("INSTALL delta;")
-        self._connection.execute("INSTALL unity_catalog;")
-        self._connection.execute("LOAD delta;")
-        self._connection.execute("LOAD unity_catalog;")
+        import logging
 
-        # Create Unity Catalog secret for authentication
-        # Use parameterized query to prevent SQL injection
-        self._connection.execute(
-            """
-            CREATE SECRET uc (
-                TYPE unity_catalog,
-                TOKEN ?,
-                ENDPOINT ?,
-                AWS_REGION ?
-            );
-            """,
-            [self.config.token, self.config.endpoint, self.config.aws_region],
-        )
+        logger = logging.getLogger(__name__)
 
-        # Validate catalog name before using it in SQL
-        _validate_identifier(self.config.catalog_name, "catalog_name")
-        _validate_identifier(self.config.schema_name, "schema_name")
+        try:
+            # Install and load required extensions
+            logger.debug("Installing delta extension...")
+            self._connection.execute("INSTALL delta;")
+            logger.debug("Installing unity_catalog extension...")
+            self._connection.execute("INSTALL unity_catalog;")
+            logger.debug("Loading delta extension...")
+            self._connection.execute("LOAD delta;")
+            logger.debug("Loading unity_catalog extension...")
+            self._connection.execute("LOAD unity_catalog;")
 
-        # Attach the catalog
-        self._connection.execute(
-            f"""
-            ATTACH '{self.config.catalog_name}' AS {self.config.catalog_name} (
-                TYPE unity_catalog,
-                DEFAULT_SCHEMA '{self.config.schema_name}'
-            );
-            """
-        )
+            # Create Unity Catalog secret for authentication
+            # Use parameterized query to prevent SQL injection
+            logger.info("Creating Unity Catalog secret...")
+            logger.debug(f"  Endpoint: {self.config.endpoint}")
+            logger.debug(f"  Token (first 20 chars): {self.config.token[:20]}...")
+            logger.debug(f"  AWS Region: {self.config.aws_region}")
+            
+            self._connection.execute(
+                """
+                CREATE SECRET uc (
+                    TYPE unity_catalog,
+                    TOKEN ?,
+                    ENDPOINT ?,
+                    AWS_REGION ?
+                );
+                """,
+                [self.config.token, self.config.endpoint, self.config.aws_region],
+            )
+            logger.info("✓ Unity Catalog secret created")
 
-        self._initialized = True
+            # Validate catalog name before using it in SQL
+            _validate_identifier(self.config.catalog_name, "catalog_name")
+            _validate_identifier(self.config.schema_name, "schema_name")
+
+            # Attach the catalog
+            logger.info(f"Attaching catalog '{self.config.catalog_name}'...")
+            attach_sql = f"""
+                ATTACH '{self.config.catalog_name}' AS {self.config.catalog_name} (
+                    TYPE unity_catalog,
+                    DEFAULT_SCHEMA '{self.config.schema_name}'
+                );
+                """
+            logger.debug(f"ATTACH SQL: {attach_sql}")
+            self._connection.execute(attach_sql)
+            logger.info(f"✓ Catalog '{self.config.catalog_name}' attached")
+
+            # Test that we can actually query the catalog
+            # This validates that the credential configuration works
+            logger.info("Testing catalog connectivity...")
+            try:
+                test_query = f"SELECT 1 FROM {self.config.catalog_name}.information_schema.tables LIMIT 1;"
+                logger.debug(f"Test query: {test_query}")
+                result = self._connection.execute(test_query).fetchall()
+                logger.info(f"✓ Catalog is queryable")
+            except Exception as e:
+                logger.warning(f"⚠ Catalog test query failed: {e}")
+                logger.warning("This may indicate credential or permission issues")
+                # Don't fail here - the catalog attachment succeeded, 
+                # the error might be intermittent
+
+            self._initialized = True
+            logger.info("✓ Unity Catalog initialization complete")
+
+        except Exception as e:
+            logger.error(f"Failed to initialize Unity Catalog: {type(e).__name__}: {e}")
+            self._initialized = False
+            raise
 
     def close(self) -> None:
         """Close the DuckDB connection."""
@@ -237,12 +282,14 @@ class TableManager:
         if not records:
             return
 
+        import logging
+
+        logger = logging.getLogger(__name__)
+
         # Validate table name
         _validate_identifier(table_name, "table_name")
 
         # Prepare insert statement and data once (outside retry loop)
-        conn = self._get_connection()
-
         full_table_name = (
             f"{self.config.catalog_name}.{self.config.schema_name}.{table_name}"
         )
@@ -273,6 +320,11 @@ class TableManager:
         INSERT INTO {full_table_name} ({columns_str})
         VALUES ({placeholders});
         """
+        
+        logger.info(f"Generated INSERT statement:")
+        logger.info(f"  Full table name: {full_table_name}")
+        logger.info(f"  Columns: {columns_str}")
+        logger.info(f"  SQL: {insert_stmt.strip()}")
 
         # Prepare data as list of tuples
         data = [tuple(record[col] for col in columns) for record in records]
@@ -284,12 +336,28 @@ class TableManager:
         for attempt in range(max_retries):
             try:
                 # Check if connection is still healthy before using it
-                if attempt > 0 or not self._validate_connection():
+                if attempt > 0:
+                    logger.info(
+                        f"Retrying batch insert "
+                        f"(attempt {attempt + 1}/{max_retries})..."
+                    )
                     conn = self._reset_connection()
+                else:
+                    # First attempt - validate connection
+                    if not self._validate_connection():
+                        logger.warning(
+                            "Connection validation failed on first attempt, "
+                            "getting fresh connection..."
+                        )
+                        conn = self._reset_connection()
+                    else:
+                        conn = self._get_connection()
 
                 # Execute batch insert
+                logger.debug(f"Executing batch insert of {len(data)} records...")
                 conn.executemany(insert_stmt, data)
                 self._last_used = time.time()
+                logger.info(f"Successfully inserted {len(data)} records")
                 return  # Success
 
             except Exception as e:
@@ -297,19 +365,14 @@ class TableManager:
                 if attempt < max_retries - 1:
                     # Not the last attempt, wait and retry with fresh connection
                     wait_time = retry_delay * (2**attempt)  # Exponential backoff
-                    import logging
-
-                    logger = logging.getLogger(__name__)
                     logger.warning(
                         f"Attempt {attempt + 1} failed: {type(e).__name__}: {e}. "
                         f"Retrying in {wait_time:.2f}s with fresh connection..."
                     )
                     time.sleep(wait_time)
-                    # Force connection reset on next iteration
-                    self._connection = None
-                    self._initialized = False
                 else:
                     # Last attempt failed, raise the error
+                    logger.error(f"All {max_retries} retry attempts failed")
                     raise
 
     def delete_records(
@@ -380,6 +443,10 @@ class TableManager:
             This method includes automatic retry logic with exponential backoff
             to handle transient connection issues.
         """
+        import logging
+
+        logger = logging.getLogger(__name__)
+
         # Validate table name
         _validate_identifier(table_name, "table_name")
 
@@ -423,11 +490,23 @@ class TableManager:
         for attempt in range(max_retries):
             try:
                 # Check if connection is still healthy before using it
-                if attempt > 0 or not self._validate_connection():
+                if attempt > 0:
+                    logger.info(
+                        f"Retrying query (attempt {attempt + 1}/{max_retries})..."
+                    )
                     conn = self._reset_connection()
                 else:
-                    conn = self._get_connection()
+                    # First attempt - validate connection
+                    if not self._validate_connection():
+                        logger.warning(
+                            "Connection validation failed on first attempt, "
+                            "getting fresh connection..."
+                        )
+                        conn = self._reset_connection()
+                    else:
+                        conn = self._get_connection()
 
+                logger.debug(f"Executing query on table '{table_name}'...")
                 cursor = conn.execute(query, params) if params else conn.execute(query)
                 result = cursor.fetchall()
 
@@ -437,9 +516,11 @@ class TableManager:
                     columns = [desc[0] for desc in description]
                     # Convert to list of dicts
                     self._last_used = time.time()
+                    logger.info(f"Query returned {len(result)} records")
                     return [dict(zip(columns, row, strict=False)) for row in result]
 
                 self._last_used = time.time()
+                logger.info("Query returned 0 records")
                 return []
 
             except Exception as e:
@@ -447,19 +528,14 @@ class TableManager:
                 if attempt < max_retries - 1:
                     # Not the last attempt, wait and retry with fresh connection
                     wait_time = retry_delay * (2**attempt)  # Exponential backoff
-                    import logging
-
-                    logger = logging.getLogger(__name__)
                     logger.warning(
                         f"Query attempt {attempt + 1} failed: {type(e).__name__}: {e}. "
                         f"Retrying in {wait_time:.2f}s with fresh connection..."
                     )
                     time.sleep(wait_time)
-                    # Force connection reset on next iteration
-                    self._connection = None
-                    self._initialized = False
                 else:
                     # Last attempt failed, raise the error
+                    logger.error(f"All {max_retries} query retry attempts failed")
                     raise
 
         # This line should never be reached (all paths return or raise above)
@@ -564,7 +640,11 @@ def get_table_manager(
 
     Args:
         token: Unity Catalog API token (defaults to DATABRICKS_TOKEN env var)
-        endpoint: Unity Catalog endpoint URL (defaults to DATABRICKS_HOST env var)
+        endpoint: Unity Catalog base URL (defaults to DATABRICKS_HOST env var).
+                 Should be just the hostname or base URL like:
+                 - "your-workspace.cloud.databricks.com"
+                 - "https://your-workspace.cloud.databricks.com"
+                 Do NOT include /api/2.1/unity-catalog - DuckDB adds this automatically.
         aws_region: Cloud region (defaults to us-east-2)
 
     Returns:
@@ -585,29 +665,23 @@ def get_table_manager(
     if not final_endpoint:
         raise ValueError("Missing required environment variable: DATABRICKS_HOST")
 
-    # Format token with Bearer prefix if not already present
-    if not final_token.startswith("Bearer "):
-        final_token = f"Bearer {final_token}"
+    # Remove "Bearer " prefix if present - DuckDB expects just the raw token
+    # (the HTTP "Bearer" prefix is added by DuckDB internally, not in the SECRET)
+    if final_token.startswith("Bearer "):
+        final_token = final_token[7:]  # Remove "Bearer " prefix
 
-    # Format endpoint as Unity Catalog API URL if needed
+    # Format endpoint - DuckDB's Unity Catalog extension expects just the base URL
+    # The extension adds the /api/2.1/unity-catalog path itself
     if not final_endpoint.startswith("http"):
-        # No protocol provided, add https and API path
-        final_endpoint = f"https://{final_endpoint}/api/2.1/unity-catalog"
+        # No protocol provided, add https://
+        final_endpoint = f"https://{final_endpoint}"
     else:
-        # Protocol provided, check if API path is present
+        # Protocol provided, strip any API paths if present
+        # DuckDB wants only: https://hostname (no paths)
         parsed = urlparse(final_endpoint)
-        if not parsed.path or parsed.path == "/":
-            # No path, add the API path
-            final_endpoint = f"{final_endpoint.rstrip('/')}/api/2.1/unity-catalog"
-        elif not parsed.path.endswith("/api/2.1/unity-catalog"):
-            # Has a path but not the correct one
-            # Check if it's already a proper Unity Catalog endpoint
-            if "/api/2.1/unity-catalog" in parsed.path:
-                # Path contains the endpoint somewhere, use as-is
-                pass
-            else:
-                # Append the API path
-                final_endpoint = f"{final_endpoint.rstrip('/')}/api/2.1/unity-catalog"
+        if parsed.path and parsed.path != "/":
+            # Has a path, remove it - DuckDB wants only base URL
+            final_endpoint = f"{parsed.scheme}://{parsed.netloc}"
 
     config = UnityCatalogConfig(
         token=final_token,
