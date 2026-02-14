@@ -68,7 +68,9 @@ if environment == "development":
 else:
     # In production, get allowed origins from env var
     # Default includes GitHub Pages and localhost for testing
-    default_origins = "https://adam133.github.io,http://localhost:3000,http://localhost:5173"
+    default_origins = (
+        "https://adam133.github.io,http://localhost:3000,http://localhost:5173"
+    )
     allowed_origins_str = os.getenv("ALLOWED_ORIGINS", default_origins)
     allowed_origins = [origin.strip() for origin in allowed_origins_str.split(",")]
 
