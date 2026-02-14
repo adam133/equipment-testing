@@ -59,7 +59,7 @@ jobs:
           image: ${{ env.IMAGE_URI }}
           flags: >-
             --allow-unauthenticated
-            --set-env-vars=^:^ENVIRONMENT=production
-            --set-env-vars=^:^ALLOWED_ORIGINS=${{ secrets.ALLOWED_ORIGINS }}
+            --set-env-vars=^;^ENVIRONMENT=production
+            --set-env-vars=^;^ALLOWED_ORIGINS=${{ secrets.ALLOWED_ORIGINS }}
             --set-secrets DATABRICKS_TOKEN=databricks-token:latest
             --set-secrets DATABRICKS_HOST=databricks-host:latest
